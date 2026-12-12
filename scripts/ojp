@@ -22,9 +22,11 @@ prepare_args=()
 id_option=()
 atcoder_contest_id=
 has_url=false
+# Bash 3.2 cannot parse literal capture groups on the right of =~.
+short_option_re='^-(v*)([anl])'
 while (( $# > 0 )); do
     # Expand short options, including attached values (-n3, -n=3) and leading -v flags.
-    if [[ $1 =~ ^-(v*)([anl])(.*)$ ]]; then
+    if [[ $1 =~ $short_option_re ]]; then
         if [[ -n ${BASH_REMATCH[1]} ]]; then
             prepare_args+=("-${BASH_REMATCH[1]}")
         fi
@@ -33,7 +35,8 @@ while (( $# > 0 )); do
             n) option=--numbered ;;
             l) option=--lettered ;;
         esac
-        value=${BASH_REMATCH[3]}
+        # Leave the value for validation even if it contains invalid multibyte sequences.
+        value=${1#"${BASH_REMATCH[0]}"}
         if [[ -n $value ]]; then
             option+="=${value#=}"
         fi

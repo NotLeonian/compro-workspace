@@ -614,7 +614,7 @@ class BundleTests(unittest.TestCase):
         )
         ojp = destination / "scripts/ojp"
 
-        def run_ojp(*args: str) -> subprocess.CompletedProcess[bytes]:
+        def run_ojp(*args: str | bytes) -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(
                 [str(ojp), *args],
                 cwd=self.root,
@@ -680,9 +680,14 @@ class BundleTests(unittest.TestCase):
         invalid_id = b"invalid AtCoder contest ID"
         duplicate_id = b"--atcoder can only be specified once"
         conflicting_url = b"specify either a URL or --atcoder, not both"
+        # In a UTF-8 locale, an invalid byte must not hide the preceding option.
+        environment["LC_ALL"] = "C.UTF-8"
         for invalid_args, message in (
             (("-a",), missing_id),
             (("-a", "abc/400"), invalid_id),
+            ((b"-a\xff",), invalid_id),
+            ((b"-vn2\xff",), b"--numbered requires a positive problem count"),
+            ((b"-l=\xff",), b"--lettered requires a positive problem count"),
             (("-a", "abc400", "--atcoder", "abc401"), duplicate_id),
             ((other_url, "-a", "abc400"), conflicting_url),
             (("--atcoder",), missing_id),
