@@ -12,9 +12,30 @@ from onlinejudge.type import Problem
 from onlinejudge_prepare.main import chdir, get_config, get_directory
 from onlinejudge_template.analyzer.combined import get_empty_analyzer_result
 from onlinejudge_template.generator._main import run
-from onlinejudge_template.types import AnalyzerResources
+from onlinejudge_template.types import AnalyzerResources, AnalyzerResult
 
 logger = logging.getLogger(__name__)
+
+
+def generate_file(path: Path, template: str, analyzed: AnalyzerResult) -> None:
+    if path.is_file():
+        return
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(f"destination is not a regular file: {path}")
+
+    code = run(analyzed, template_file=template)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as temporary:
+        generated = Path(temporary) / path.name
+        generated.write_bytes(code)
+        if code.startswith(b"#!"):
+            generated.chmod(generated.stat().st_mode | 0o100)
+        try:
+            path.hardlink_to(generated)
+        except FileExistsError:
+            # Another process may have created the destination while rendering.
+            if not path.is_file():
+                raise
 
 
 def main() -> None:
@@ -25,7 +46,10 @@ def main() -> None:
     parser.add_argument("--config-file", type=Path)
     scheme, count_text = sys.argv[1:3]
     args = parser.parse_args(sys.argv[3:])
-    count = int(count_text)
+    try:
+        count = int(count_text.lstrip("0") or "0")
+    except ValueError:
+        parser.error("problem count is too large or invalid")
     if count < 1 or (scheme == "--lettered" and count > 26):
         parser.error(f"problem count out of range for {scheme}: {count}")
     ids = (
@@ -47,6 +71,7 @@ def main() -> None:
     analyzed = get_empty_analyzer_result(
         AnalyzerResources(None, None, None, None, None)
     )
+    errors = 0
     for problem_id in ids:
         problem = SimpleNamespace(
             problem_id=problem_id,
@@ -54,27 +79,30 @@ def main() -> None:
             contest_id=cast(Any, contest).contest_id,
             get_service=contest.get_service,
         )
-        # get_directory only reads the problem ID, contest ID, and service.
-        directory = get_directory(
-            problem=cast(Problem, problem), contest=contest, config=config
-        )
-        logger.info("prepare %s", directory)
-        with chdir(directory):
-            for filename, template in templates.items():
-                path = Path(filename)
-                if path.exists() or path.is_symlink():
-                    continue
-                code = run(analyzed, template_file=template)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(dir=path.parent) as temporary:
-                    generated = Path(temporary) / path.name
-                    generated.write_bytes(code)
-                    if code.startswith(b"#!"):
-                        generated.chmod(generated.stat().st_mode | 0o100)
+        try:
+            # get_directory only reads the problem ID, contest ID, and service.
+            directory = get_directory(
+                problem=cast(Problem, problem), contest=contest, config=config
+            )
+            logger.info("prepare %s", directory)
+            with chdir(directory):
+                for filename, template in templates.items():
                     try:
-                        path.hardlink_to(generated)
-                    except FileExistsError:
-                        pass  # Another ojp already wrote this file.
+                        generate_file(Path(filename), template, analyzed)
+                    except Exception:
+                        errors += 1
+                        logger.exception(
+                            "failed to generate %s for problem %s",
+                            filename,
+                            problem_id,
+                        )
+        except Exception:
+            errors += 1
+            logger.exception("failed to prepare problem %s", problem_id)
+
+    if errors:
+        logger.error("generation finished with %d error(s)", errors)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

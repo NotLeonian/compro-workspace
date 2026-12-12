@@ -7,8 +7,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from typing import ClassVar
 from urllib.parse import quote
@@ -745,8 +747,8 @@ class BundleTests(unittest.TestCase):
         self.assert_success(self.run_installer(destination, environment))
         uv = self.root.parent / "commands/uv"
         uv.write_text(
-            '#!/bin/sh\n[ "$1 $2 $3 $4" = "run --offline --no-sync python" ] || exit 1\n'
-            f'shift 4\nexec {shlex.quote(sys.executable)} "$@"\n',
+            '#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "run --offline --python cpython@3.11 python" ] || exit 1\n'
+            f'shift 5\nexec {shlex.quote(sys.executable)} "$@"\n',
             encoding="utf-8",
         )
 
@@ -767,6 +769,7 @@ class BundleTests(unittest.TestCase):
             ("--numbered=-1",),
             ("--numbered=",),
             ("--numbered", "1.5"),
+            ("--numbered", "9" * 5000),
             ("--numbered",),
             ("--lettered", "0"),
             ("--lettered", "27"),
@@ -777,7 +780,9 @@ class BundleTests(unittest.TestCase):
             ("--lettered=1", "--lettered", "1"),
         ]:
             with self.subTest(args=args):
-                self.assertEqual(run_ojp(url, *args).returncode, 2)
+                result = run_ojp(url, *args)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn(b"Traceback", result.stderr)
                 self.assertFalse(any(path.is_dir() for path in problems.iterdir()))
 
         self.assertEqual(run_ojp("--numbered", "3").returncode, 2)
@@ -837,6 +842,199 @@ class BundleTests(unittest.TestCase):
             (destination / "custom/abc401/1/solution.cpp").read_bytes(),
             (contest / "z/main.cpp").read_bytes(),
         )
+        self.assert_success(run_ojp("--numbered", "0" * 5000 + "1", "--", url))
+
+    def test_installed_ojp_continues_after_generation_failures(self) -> None:
+        destination, environment, _commit = self.prepare_installer()
+        self.assert_success(self.run_installer(destination, environment))
+        (self.root.parent / "commands/uv").write_text(
+            '#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "run --offline --python cpython@3.11 python" ] || exit 1\n'
+            f'shift 5\nexec {shlex.quote(sys.executable)} "$@"\n',
+            encoding="utf-8",
+        )
+        template_dir = (
+            Path(environment["XDG_CONFIG_HOME"]) / "online-judge-tools/template"
+        )
+        (template_dir / "small.cpp").write_text("// generated\n", encoding="utf-8")
+
+        for scenario in (
+            "missing_template",
+            "blocked_problem",
+            "directory",
+            "broken_symlink",
+            "valid_symlink",
+            "regular_file",
+        ):
+            with self.subTest(scenario=scenario):
+                problems = destination / scenario
+                problems.mkdir()
+                source = problems / "a/main.cpp"
+                original = problems / "original.cpp"
+                original.write_text("// existing solution\n", encoding="utf-8")
+                if scenario == "blocked_problem":
+                    (problems / "a").write_text("blocked\n", encoding="utf-8")
+                else:
+                    source.parent.mkdir()
+                if scenario == "directory":
+                    source.mkdir()
+                elif scenario == "broken_symlink":
+                    source.symlink_to("absent.cpp")
+                elif scenario == "valid_symlink":
+                    source.symlink_to(original)
+                elif scenario == "regular_file":
+                    source.write_bytes(original.read_bytes())
+
+                config = destination / "prepare.toml"
+                templates = '"main.cpp" = "small.cpp"\n'
+                if scenario == "missing_template":
+                    templates += '"missing.cpp" = "absent-template.cpp"\n'
+                templates += '"naive.cpp" = "small.cpp"\n'
+                config.write_text(
+                    'contest_directory = "."\n'
+                    f'problem_directory = "{scenario}/{{problem_id}}"\n'
+                    f'[templates]\n{templates}',
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    [
+                        str(destination / "scripts/ojp"),
+                        "--atcoder",
+                        "abc400",
+                        "--lettered",
+                        "2",
+                        "--config-file",
+                        str(config),
+                    ],
+                    cwd=self.root,
+                    env=environment,
+                    capture_output=True,
+                    check=False,
+                )
+                if scenario in ("valid_symlink", "regular_file"):
+                    self.assert_success(result)
+                    self.assertEqual(source.read_bytes(), original.read_bytes())
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b"generation finished with", result.stderr)
+                self.assertEqual(
+                    (problems / "b/main.cpp").read_text(), "// generated\n"
+                )
+                self.assertEqual(
+                    (problems / "b/naive.cpp").read_text(), "// generated\n"
+                )
+                if scenario != "blocked_problem":
+                    self.assertEqual(
+                        (problems / "a/naive.cpp").read_text(), "// generated\n"
+                    )
+                if scenario == "directory":
+                    self.assertTrue(source.is_dir())
+                elif scenario in ("broken_symlink", "valid_symlink"):
+                    self.assertTrue(source.is_symlink())
+                elif scenario == "blocked_problem":
+                    self.assertEqual((problems / "a").read_text(), "blocked\n")
+
+    def test_ojp_switches_from_pypy_to_cached_tooling_environment(self) -> None:
+        uv = shutil.which("uv")
+        if uv is None:
+            self.skipTest("uv is required")
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("UV_")
+            and key not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
+        }
+        environment.update(UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never")
+        pypy = subprocess.run(
+            [uv, "python", "find", "pypy3.11"],
+            env=environment,
+            capture_output=True,
+            check=False,
+        )
+        if pypy.returncode:
+            self.skipTest("an installed PyPy 3.11 is required")
+
+        workspace = self.root.parent / "uv workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        for name in ("ojp", "ojp-generate.py"):
+            shutil.copy2(REPOSITORY / "scripts" / name, workspace / "scripts" / name)
+        # A local dev dependency exposes the already installed tooling packages,
+        # so the real uv environment switch can be tested without downloads.
+        wheel = workspace / "ojp_test_tooling-1.0-py3-none-any.whl"
+        metadata = "ojp_test_tooling-1.0.dist-info"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr(
+                "ojp_test_tooling.pth",
+                str(Path(sysconfig.get_path("purelib")).resolve()) + "\n",
+            )
+            archive.writestr(
+                metadata + "/METADATA",
+                "Metadata-Version: 2.1\nName: ojp-test-tooling\nVersion: 1.0\n",
+            )
+            archive.writestr(
+                metadata + "/WHEEL",
+                "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            )
+            archive.writestr(metadata + "/RECORD", "")
+        (workspace / "pyproject.toml").write_text(
+            '[project]\nname = "ojp-environment-test"\nversion = "0.0.0"\n'
+            'requires-python = ">=3.11"\n'
+            '[dependency-groups]\ndev = ["ojp-test-tooling"]\n'
+            '[tool.uv.sources]\nojp-test-tooling = { path = '
+            + json.dumps(wheel.name)
+            + ' }\n'
+            '[tool.uv]\npreview-features = ["centralized-project-envs"]\n',
+            encoding="utf-8",
+        )
+        (workspace / ".python-version").write_text("3.11\n", encoding="utf-8")
+        template = workspace / "small.cpp"
+        template.write_text("// generated\n", encoding="utf-8")
+        config = workspace / "prepare.toml"
+        config.write_text(
+            'contest_directory = "."\nproblem_directory = "problems/{problem_id}"\n'
+            '[templates]\n"main.cpp" = ' + json.dumps(str(template)) + "\n",
+            encoding="utf-8",
+        )
+
+        def run_command(*args: str) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                args, cwd=workspace, env=environment, capture_output=True, check=False
+            )
+
+        self.assert_success(run_command(uv, "sync", "--python", "cpython@3.11"))
+        tooling_environment = (workspace / ".venv").resolve()
+        for mode, problem_id in (("--numbered", "1"), ("--lettered", "a")):
+            with self.subTest(mode=mode):
+                self.assert_success(
+                    run_command(uv, "sync", "--no-dev", "--python", "pypy3.11")
+                )
+                self.assertNotEqual(
+                    (workspace / ".venv").resolve(), tooling_environment
+                )
+                self.assert_success(
+                    run_command(
+                        str(workspace / ".venv/bin/python"),
+                        "-c",
+                        "import platform, importlib.util; "
+                        "assert platform.python_implementation() == 'PyPy'; "
+                        "assert importlib.util.find_spec('onlinejudge') is None",
+                    )
+                )
+                self.assert_success(
+                    run_command(
+                        str(workspace / "scripts/ojp"),
+                        "--atcoder",
+                        "abc400",
+                        mode,
+                        "1",
+                        "--config-file",
+                        str(config),
+                    )
+                )
+                self.assertEqual((workspace / ".venv").resolve(), tooling_environment)
+                self.assertEqual(
+                    (workspace / "problems" / problem_id / "main.cpp").read_text(),
+                    "// generated\n",
+                )
 
     def test_generated_templates_pin_commit_and_keep_original_url(self) -> None:
         import tomllib

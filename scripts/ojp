@@ -16,6 +16,7 @@ show_help() {
         'Prepare 1 to 26 problems with IDs a, b, ... using the fallback templates.'
 }
 
+# Use the ${array[@]+"..."} form when expanding an empty array under Bash 3.2's nounset.
 prepare_args=()
 id_option=()
 atcoder_contest_id=
@@ -78,7 +79,7 @@ while (( $# > 0 )); do
         -?*)
             # A short option group can include -h after any number of -v flags.
             if [[ $1 =~ ^-v*h || ( $1 == --h* && --help == "$1"* ) ]]; then
-                show_help "${prepare_args[@]}" "$@"
+                show_help ${prepare_args[@]+"${prepare_args[@]}"} "$@"
                 exit 0
             fi
             # Keep separate values with -c (including -vc) and the
@@ -107,7 +108,7 @@ if [[ -n $atcoder_contest_id && $has_url == true ]]; then
     exit 2
 fi
 if (( ${#id_option[@]} == 0 )); then
-    exec uv run oj-prepare "${prepare_args[@]}" "$@"
+    exec uv run oj-prepare ${prepare_args[@]+"${prepare_args[@]}"} "$@"
 fi
 
-exec uv run --offline --no-sync python scripts/ojp-generate.py "${id_option[@]}" "${prepare_args[@]}" "$@"
+exec uv run --offline --python "cpython@$(< .python-version)" python scripts/ojp-generate.py "${id_option[@]}" ${prepare_args[@]+"${prepare_args[@]}"} "$@"
