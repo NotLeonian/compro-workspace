@@ -1,0 +1,3 @@
+from onlinejudge_template.types import AnalyzerResources, AnalyzerResult
+
+def get_empty_analyzer_result(resources: AnalyzerResources) -> AnalyzerResult: ...

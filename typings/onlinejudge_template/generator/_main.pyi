@@ -1,0 +1,3 @@
+from onlinejudge_template.types import AnalyzerResult
+
+def run(analyzed: AnalyzerResult, *, template_file: str) -> bytes: ...
