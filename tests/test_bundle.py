@@ -614,7 +614,7 @@ class BundleTests(unittest.TestCase):
         )
         ojp = destination / "scripts/ojp"
 
-        def run_ojp(*args: str) -> subprocess.CompletedProcess[bytes]:
+        def run_ojp(*args: str | bytes) -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(
                 [str(ojp), *args],
                 cwd=self.root,
@@ -631,6 +631,10 @@ class BundleTests(unittest.TestCase):
         for args, expected in (
             (("--atcoder", "abc400"), (url,)),
             (("--atcoder=abc400",), (url,)),
+            (("-a", "abc400"), (url,)),
+            (("-aabc400",), (url,)),
+            (("-a=abc400",), (url,)),
+            (("-vva", "abc400", *config_file), ("-vv", url, *config_file)),
             (
                 ("--atcoder=abc-400_test",),
                 ("https://atcoder.jp/contests/abc-400_test",),
@@ -646,6 +650,8 @@ class BundleTests(unittest.TestCase):
             ((*options, url), (*options, url)),
             (("--config-file", "--atcoder", url), ("--config-file", "--atcoder", url)),
             (("-c", "--atcoder", url), ("-c", "--atcoder", url)),
+            (("-c", "-a", url), ("-c", "-a", url)),
+            (("--config-file", "-n3", url), ("--config-file", "-n3", url)),
             (("-vc", "--atcoder", "abc400"), ("-vc", "--atcoder", "abc400")),
             (("--cook", "--atcoder", "abc400"), ("--cook", "--atcoder", "abc400")),
             (("--con", "--atcoder", "abc400"), ("--con", "--atcoder", "abc400")),
@@ -656,6 +662,7 @@ class BundleTests(unittest.TestCase):
             (("--", url), ("--", url)),
             (("--", "--atcoder", "abc400"), ("--", "--atcoder", "abc400")),
             (("--", "--atcoder=abc400"), ("--", "--atcoder=abc400")),
+            (("--", "-a", "-n", "-l"), ("--", "-a", "-n", "-l")),
             (("--", "--help"), ("--", "--help")),
             (("--", "-h"), ("--", "-h")),
             (("-c", "--", "--atcoder=abc400"), ("-c", "--", "--atcoder=abc400")),
@@ -673,7 +680,16 @@ class BundleTests(unittest.TestCase):
         invalid_id = b"invalid AtCoder contest ID"
         duplicate_id = b"--atcoder can only be specified once"
         conflicting_url = b"specify either a URL or --atcoder, not both"
+        # In a UTF-8 locale, an invalid byte must not hide the preceding option.
+        environment["LC_ALL"] = "C.UTF-8"
         for invalid_args, message in (
+            (("-a",), missing_id),
+            (("-a", "abc/400"), invalid_id),
+            ((b"-a\xff",), invalid_id),
+            ((b"-vn2\xff",), b"--numbered requires a positive problem count"),
+            ((b"-l=\xff",), b"--lettered requires a positive problem count"),
+            (("-a", "abc400", "--atcoder", "abc401"), duplicate_id),
+            ((other_url, "-a", "abc400"), conflicting_url),
             (("--atcoder",), missing_id),
             (("--atcoder", ""), missing_id),
             (("--atcoder", "--verbose"), missing_id),
@@ -724,6 +740,7 @@ class BundleTests(unittest.TestCase):
             (("--hel",), "80"),
             (("--numbered", "3", "--help"), "80"),
             (("--atcoder", "abc400", "--lettered=3", "--help"), "80"),
+            (("-a", "abc400", "-l", "3", "-h"), "80"),
         ):
             with self.subTest(args=args, columns=columns):
                 result = subprocess.run(
@@ -738,9 +755,9 @@ class BundleTests(unittest.TestCase):
                 self.assertIn(b"{url | --atcoder CONTEST_ID}", result.stdout)
                 _, options = result.stdout.split(b"\noptions:\n", maxsplit=1)
                 self.assertIn(b"\n  --config-file", options)
-                self.assertIn(b"\n  --atcoder CONTEST_ID", options)
-                self.assertIn(b"\n  --numbered COUNT", options)
-                self.assertIn(b"\n  --lettered COUNT", options)
+                self.assertIn(b"\n  -a CONTEST_ID, --atcoder CONTEST_ID", options)
+                self.assertIn(b"\n  -n COUNT, --numbered COUNT", options)
+                self.assertIn(b"\n  -l COUNT, --lettered COUNT", options)
 
     def test_installed_ojp_prepares_provisional_ids(self) -> None:
         destination, environment, _commit = self.prepare_installer()
@@ -778,6 +795,11 @@ class BundleTests(unittest.TestCase):
             ("--numbered", "1", "--lettered", "1"),
             ("--numbered", "1", "--numbered=1"),
             ("--lettered=1", "--lettered", "1"),
+            ("-n",),
+            ("-l", "27"),
+            ("-n", "1", "-l", "1"),
+            ("--numbered", "1", "-n", "1"),
+            ("-l", "1", "--lettered", "1"),
         ]:
             with self.subTest(args=args):
                 result = run_ojp(url, *args)
@@ -801,6 +823,16 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(
             {p.name for p in contest.iterdir()}, set("abcdefghijklmnopqrstuvwxyz")
         )
+        for args, contest_id, expected_ids in (
+            (("-a", "abc402", "-n", "3"), "abc402", {"1", "2", "3"}),
+            (("-a", "abc403", "-l", "3"), "abc403", {"a", "b", "c"}),
+            (("-vn2", "--atcoder=abc404"), "abc404", {"1", "2"}),
+            (("-l=2", "-aabc405"), "abc405", {"a", "b"}),
+        ):
+            with self.subTest(args=args):
+                self.assert_success(run_ojp(*args))
+                directory = problems / "atcoder.jp" / contest_id
+                self.assertEqual({p.name for p in directory.iterdir()}, expected_ids)
 
         adapters = Path(environment["XDG_CONFIG_HOME"]) / "online-judge-tools/template"
         for name in ("main.cpp", "naive.cpp", "gen.py"):
