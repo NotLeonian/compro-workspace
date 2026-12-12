@@ -521,6 +521,7 @@ class BundleTests(unittest.TestCase):
         scripts.mkdir()
         shutil.copy2(REPOSITORY / "scripts/install-workspace.py", scripts)
         shutil.copy2(REPOSITORY / "scripts/ojp", scripts)
+        shutil.copy2(REPOSITORY / "scripts/ojp-generate.py", scripts)
         for filename in (
             ".clang-format",
             ".clangd",

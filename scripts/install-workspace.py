@@ -25,6 +25,7 @@ RUNTIME_ITEMS = [
     "templates",
     "typings",
     "scripts/ojp",
+    "scripts/ojp-generate.py",
 ]
 
 MAKO_MODULE_START = "<%!"

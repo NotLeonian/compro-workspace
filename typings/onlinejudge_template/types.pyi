@@ -37,3 +37,17 @@ class VarDecl(NamedTuple):
     dims: list[Expr]
     bases: list[Expr]
     depending: set[VarName]
+
+class SampleCase(NamedTuple):
+    input: bytes
+    output: bytes
+
+class AnalyzerResources(NamedTuple):
+    url: str | None
+    html: bytes | None
+    input_format_string: str | None
+    output_format_string: str | None
+    sample_cases: list[SampleCase] | None
+
+# The workspace passes analysis results directly from the analyzer to the renderer.
+class AnalyzerResult: ...
