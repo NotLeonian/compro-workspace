@@ -1,6 +1,6 @@
 [project]
 name = "my-compro-workspace"
-version = "0.5.0"
+version = "0.6.0"
 description = "My C++ workspace for competitive programming"
 readme = "README.md"
 requires-python = ">=3.11.5"
