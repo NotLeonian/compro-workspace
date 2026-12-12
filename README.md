@@ -83,7 +83,8 @@ cd ../..
 ./scripts/ojp https://atcoder.jp/contests/abc400 --lettered 3
 ```
 
-`--numbered 3` は `--numbered=3`、`--lettered 3` は `--lettered=3` とも書ける。
+`--numbered 3` は `-n 3` や `--numbered=3` とも書ける。
+`--lettered 3` は `-l 3` や `--lettered=3` とも書ける。
 それぞれのディレクトリ名は、`--numbered` の場合 `1`、`2`、`3`、... となり、`--lettered` の場合 `a`、`b`、`c`、...、`z` となる。
 `--numbered` の場合は 1 以上、`--lettered` の場合は 1 以上 26 以下の整数を指定する必要がある。
 `--numbered` と `--lettered` を同時に指定することはできない。
@@ -93,7 +94,7 @@ cd ../..
 
 AtCoder のコンテストについては、URL の代わりに `--atcoder` とコンテスト ID を指定できる。
 たとえば、`./scripts/ojp --atcoder abc400` は `./scripts/ojp https://atcoder.jp/contests/abc400` と同じように動作する。
-`--atcoder abc400` は `--atcoder=abc400` とも書ける。
+`--atcoder abc400` は `-a abc400` や `--atcoder=abc400` とも書ける。
 コンテスト ID には英数字、ハイフン、アンダースコアを使える。先頭にハイフンは使えない。
 `--atcoder` オプションは `oj-prepare` 本来のオプションの間にも記述できる。
 たとえば、`./scripts/ojp --verbose --atcoder abc400 --config-file prepare.toml` と書ける。
@@ -105,6 +106,13 @@ AtCoder のコンテストについては、URL の代わりに `--atcoder` と�
 ```sh
 ./scripts/ojp --atcoder abc400 --numbered 3
 ./scripts/ojp --atcoder abc400 --lettered 3
+```
+
+ショートオプションを使うと、同じコマンドを次のようにも書ける。
+
+```sh
+./scripts/ojp -a abc400 -n 3
+./scripts/ojp -a abc400 -l 3
 ```
 
 提出用の C++ ソースコードのテンプレートは生成 AI を使用して作成しているため、生成する `main.cpp` と `naive.cpp` の先頭に出典の URL を付ける。

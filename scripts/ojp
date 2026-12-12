@@ -8,11 +8,12 @@ show_help() {
     uv run oj-prepare "$@" | sed -E \
         -e '1s/^usage: oj-prepare( |$)/usage: ojp\1/' \
         -e '1,/^$/s/ url$/ [--numbered COUNT | --lettered COUNT] {url | --atcoder CONTEST_ID}/'
-    printf '  %-22s%s\n' '--atcoder CONTEST_ID' \
-        'Use https://atcoder.jp/contests/CONTEST_ID as the URL.'
-    printf '  %-22s%s\n' '--numbered COUNT' \
-        'Prepare COUNT problems with IDs 1, 2, ... using the fallback templates.'
-    printf '  %-22s%s\n' '--lettered COUNT' \
+    printf '  %s\n                        %s\n' \
+        '-a CONTEST_ID, --atcoder CONTEST_ID' \
+        'Use https://atcoder.jp/contests/CONTEST_ID as the URL.' \
+        '-n COUNT, --numbered COUNT' \
+        'Prepare COUNT problems with IDs 1, 2, ... using the fallback templates.' \
+        '-l COUNT, --lettered COUNT' \
         'Prepare 1 to 26 problems with IDs a, b, ... using the fallback templates.'
 }
 
@@ -22,6 +23,24 @@ id_option=()
 atcoder_contest_id=
 has_url=false
 while (( $# > 0 )); do
+    # Expand short options, including attached values (-n3, -n=3) and leading -v flags.
+    if [[ $1 =~ ^-(v*)([anl])(.*)$ ]]; then
+        if [[ -n ${BASH_REMATCH[1]} ]]; then
+            prepare_args+=("-${BASH_REMATCH[1]}")
+        fi
+        case ${BASH_REMATCH[2]} in
+            a) option=--atcoder ;;
+            n) option=--numbered ;;
+            l) option=--lettered ;;
+        esac
+        value=${BASH_REMATCH[3]}
+        if [[ -n $value ]]; then
+            option+="=${value#=}"
+        fi
+        shift
+        set -- "$option" "$@"
+    fi
+
     case "$1" in
         --)
             # The remaining arguments are positional in oj-prepare.
