@@ -719,6 +719,8 @@ class BundleTests(unittest.TestCase):
             (("-hv",), "80"),
             (("-vvh",), "80"),
             (("--hel",), "80"),
+            (("--numbered", "3", "--help"), "80"),
+            (("--atcoder", "abc400", "--lettered=3", "--help"), "80"),
         ):
             with self.subTest(args=args, columns=columns):
                 result = subprocess.run(
@@ -734,6 +736,106 @@ class BundleTests(unittest.TestCase):
                 _, options = result.stdout.split(b"\noptions:\n", maxsplit=1)
                 self.assertIn(b"\n  --config-file", options)
                 self.assertIn(b"\n  --atcoder CONTEST_ID", options)
+                self.assertIn(b"\n  --numbered COUNT", options)
+                self.assertIn(b"\n  --lettered COUNT", options)
+
+    def test_installed_ojp_prepares_provisional_ids(self) -> None:
+        destination, environment, _commit = self.prepare_installer()
+        self.assert_success(self.run_installer(destination, environment))
+        uv = self.root.parent / "commands/uv"
+        uv.write_text(
+            '#!/bin/sh\n[ "$1 $2 $3 $4" = "run --offline --no-sync python" ] || exit 1\n'
+            f'shift 4\nexec {shlex.quote(sys.executable)} "$@"\n',
+            encoding="utf-8",
+        )
+
+        def run_ojp(*args: str) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                [str(destination / "scripts/ojp"), *args],
+                cwd=self.root,
+                env=environment,
+                capture_output=True,
+                check=False,
+            )
+
+        problems = destination / "problems"
+        url = "https://atcoder.jp/contests/abc401"
+        for args in [
+            ("--numbered", "0"),
+            ("--numbered", "-1"),
+            ("--numbered=-1",),
+            ("--numbered=",),
+            ("--numbered", "1.5"),
+            ("--numbered",),
+            ("--lettered", "0"),
+            ("--lettered", "27"),
+            ("--lettered", "three"),
+            ("--lettered",),
+            ("--numbered", "1", "--lettered", "1"),
+            ("--numbered", "1", "--numbered=1"),
+            ("--lettered=1", "--lettered", "1"),
+        ]:
+            with self.subTest(args=args):
+                self.assertEqual(run_ojp(url, *args).returncode, 2)
+                self.assertFalse(any(path.is_dir() for path in problems.iterdir()))
+
+        self.assertEqual(run_ojp("--numbered", "3").returncode, 2)
+        self.assertEqual(
+            run_ojp("https://example.invalid/contest", "--numbered", "1").returncode,
+            2,
+        )
+        self.assert_success(run_ojp(url, "--numbered", "27"))
+        numbered = problems / "atcoder.jp/abc401"
+        self.assertEqual(
+            {p.name for p in numbered.iterdir()},
+            {str(i) for i in range(1, 28)},
+        )
+        self.assert_success(run_ojp("--atcoder", "abc400", "--lettered=26"))
+        contest = problems / "atcoder.jp/abc400"
+        self.assertEqual(
+            {p.name for p in contest.iterdir()}, set("abcdefghijklmnopqrstuvwxyz")
+        )
+
+        adapters = Path(environment["XDG_CONFIG_HOME"]) / "online-judge-tools/template"
+        for name in ("main.cpp", "naive.cpp", "gen.py"):
+            adapter = adapters / ("main.cpp" if name == "naive.cpp" else name)
+            expected = subprocess.check_output(
+                [sys.executable, "-c", GENERATE_TEMPLATE, str(adapter), "fallback"],
+                env=environment,
+            )
+            for directory in (
+                numbered / "1",
+                numbered / "27",
+                contest / "a",
+                contest / "z",
+            ):
+                with self.subTest(directory=directory, name=name):
+                    self.assertEqual((directory / name).read_bytes(), expected)
+        self.assertTrue(os.access(contest / "z/gen.py", os.X_OK))
+        solution = contest / "a/main.cpp"
+        solution.write_text("// in progress\n")
+        (contest / "a/naive.cpp").unlink()
+        self.assert_success(
+            run_ojp("--lettered", "1", "https://atcoder.jp/contests/abc400")
+        )
+        self.assertEqual(solution.read_text(), "// in progress\n")
+        self.assertEqual(
+            (contest / "a/naive.cpp").read_bytes(),
+            (contest / "z/main.cpp").read_bytes(),
+        )
+
+        config = destination / "custom prepare.toml"
+        config.write_text(
+            'contest_directory = "custom/{contest_id}"\n'
+            'problem_directory = "{problem_id}"\n'
+            '[templates]\n"solution.cpp" = "main.cpp"\n',
+            encoding="utf-8",
+        )
+        self.assert_success(run_ojp("--config-file", str(config), url, "--numbered=01"))
+        self.assertEqual(
+            (destination / "custom/abc401/1/solution.cpp").read_bytes(),
+            (contest / "z/main.cpp").read_bytes(),
+        )
 
     def test_generated_templates_pin_commit_and_keep_original_url(self) -> None:
         import tomllib

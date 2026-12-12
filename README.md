@@ -75,6 +75,21 @@ cd ../..
 > なお、インストール後に `uv sync --no-dev --python pypy3.11` を実行することで、PyPy と相性の悪い Mypy などを避けて環境を作成し、キャッシュすることができる。
 
 その後、問題を解くワークスペースのルートで `oj-prepare` またはそのラッパー `./scripts/ojp` を実行できる。
+
+コンテスト中に問題文や問題 ID を取得できない場合は、コンテストの URL と問題数を指定して、各問題の `main.cpp`、`naive.cpp`、`gen.py` を生成できる。
+
+```sh
+./scripts/ojp https://atcoder.jp/contests/abc400 --numbered 3
+./scripts/ojp https://atcoder.jp/contests/abc400 --lettered 3
+```
+
+それぞれのディレクトリ名は、`--numbered` の場合 `1`、`2`、`3`、... となり、`--lettered` の場合 `a`、`b`、`c`、...、`z` となる。
+`--numbered` の場合は 1 以上、`--lettered` の場合は 1 以上 26 以下の整数を指定する必要がある。
+`--numbered` と `--lettered` を同時に指定することはできない。
+上の例では、既定の設定で `problems/atcoder.jp/abc400/` の下に 3 個のディレクトリを作る。
+問題文やサンプルの取得は省略し、標準入力の形式も解析しない。
+再実行した場合は、既存のファイルを残して足りないファイルを生成する。
+
 AtCoder のコンテストについては、URL の代わりに `--atcoder` とコンテスト ID を指定できる。
 たとえば、`./scripts/ojp --atcoder abc400` は `./scripts/ojp https://atcoder.jp/contests/abc400` と同じように動作する。
 `--atcoder=abc400` とも書ける。
@@ -82,6 +97,14 @@ AtCoder のコンテストについては、URL の代わりに `--atcoder` と�
 `--atcoder` オプションは `oj-prepare` 本来のオプションの間にも記述できる。
 たとえば、`./scripts/ojp --verbose --atcoder abc400 --config-file prepare.toml` と書ける。
 `./scripts/ojp --help` で使えるオプションを確認できる。
+
+`--numbered` と `--lettered` は `--atcoder` とも併用できる。
+たとえば、上の例は次のようにも書ける。
+
+```sh
+./scripts/ojp --atcoder abc400 --numbered 3
+./scripts/ojp --atcoder abc400 --lettered 3
+```
 
 提出用の C++ ソースコードのテンプレートは生成 AI を使用して作成しているため、生成する `main.cpp` と `naive.cpp` の先頭に出典の URL を付ける。
 URL は `https://github.com/NotLeonian/compro-workspace/blob/<コミットSHA>/templates/main.cpp` とし、

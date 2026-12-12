@@ -5,14 +5,19 @@ workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$workspace_root"
 
 show_help() {
-    "$@" | sed -E \
+    uv run oj-prepare "$@" | sed -E \
         -e '1s/^usage: oj-prepare( |$)/usage: ojp\1/' \
-        -e '1,/^$/s/ url$/ {url | --atcoder CONTEST_ID}/'
+        -e '1,/^$/s/ url$/ [--numbered COUNT | --lettered COUNT] {url | --atcoder CONTEST_ID}/'
     printf '  %-22s%s\n' '--atcoder CONTEST_ID' \
         'Use https://atcoder.jp/contests/CONTEST_ID as the URL.'
+    printf '  %-22s%s\n' '--numbered COUNT' \
+        'Prepare COUNT problems with IDs 1, 2, ... using the fallback templates.'
+    printf '  %-22s%s\n' '--lettered COUNT' \
+        'Prepare 1 to 26 problems with IDs a, b, ... using the fallback templates.'
 }
 
-prepare_command=(uv run oj-prepare)
+prepare_args=()
+id_option=()
 atcoder_contest_id=
 has_url=false
 while (( $# > 0 )); do
@@ -46,14 +51,34 @@ while (( $# > 0 )); do
                 echo 'error: invalid AtCoder contest ID' >&2
                 exit 2
             fi
-            prepare_command+=("https://atcoder.jp/contests/$atcoder_contest_id")
+            prepare_args+=("https://atcoder.jp/contests/$atcoder_contest_id")
+            shift
+            continue
+            ;;
+        --numbered|--numbered=*|--lettered|--lettered=*)
+            if (( ${#id_option[@]} > 0 )); then
+                echo 'error: specify only one of --numbered and --lettered, once' >&2
+                exit 2
+            fi
+            option=${1%%=*}
+            if [[ $1 == *=* ]]; then
+                count=${1#*=}
+            else
+                shift
+                count=${1:-}
+            fi
+            if [[ ! $count =~ ^[0-9]+$ ]]; then
+                echo "error: $option requires a positive problem count" >&2
+                exit 2
+            fi
+            id_option=("$option" "$count")
             shift
             continue
             ;;
         -?*)
             # A short option group can include -h after any number of -v flags.
             if [[ $1 =~ ^-v*h || ( $1 == --h* && --help == "$1"* ) ]]; then
-                show_help "${prepare_command[@]}" "$@"
+                show_help "${prepare_args[@]}" "$@"
                 exit 0
             fi
             # Keep separate values with -c (including -vc) and the
@@ -64,7 +89,7 @@ while (( $# > 0 )); do
                 if (( $# < 2 )) || [[ $2 == -- ]]; then
                     break
                 fi
-                prepare_command+=("$1" "$2")
+                prepare_args+=("$1" "$2")
                 shift 2
                 continue
             fi
@@ -73,7 +98,7 @@ while (( $# > 0 )); do
             has_url=true
             ;;
     esac
-    prepare_command+=("$1")
+    prepare_args+=("$1")
     shift
 done
 
@@ -81,4 +106,69 @@ if [[ -n $atcoder_contest_id && $has_url == true ]]; then
     echo 'error: specify either a URL or --atcoder, not both' >&2
     exit 2
 fi
-exec "${prepare_command[@]}" "$@"
+if (( ${#id_option[@]} == 0 )); then
+    exec uv run oj-prepare "${prepare_args[@]}" "$@"
+fi
+
+exec uv run --offline --no-sync python - "${id_option[@]}" "${prepare_args[@]}" "$@" <<'PYTHON'
+import argparse
+import logging
+import sys
+from pathlib import Path
+from string import ascii_lowercase
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from onlinejudge.dispatch import contest_from_url
+from onlinejudge_prepare.main import chdir, get_config, get_directory
+from onlinejudge_template.analyzer.combined import get_empty_analyzer_result
+from onlinejudge_template.generator._main import run
+from onlinejudge_template.types import AnalyzerResources
+
+parser = argparse.ArgumentParser(prog="ojp")
+parser.add_argument("url")
+parser.add_argument("-v", "--verbose", action="store_true")
+parser.add_argument("-c", "--cookie")
+parser.add_argument("--config-file", type=Path)
+scheme, count_text = sys.argv[1:3]
+args = parser.parse_args(sys.argv[3:])
+count = int(count_text)
+if count < 1 or (scheme == "--lettered" and count > 26):
+    parser.error(f"problem count out of range for {scheme}: {count}")
+ids = ascii_lowercase[:count] if scheme == "--lettered" else map(str, range(1, count + 1))
+
+contest = contest_from_url(args.url)
+if contest is None:
+    parser.error(f"unrecognized contest URL: {args.url}")
+logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
+config = get_config(config_path=args.config_file)
+templates = config.get(
+    "templates", {"main.cpp": "main.cpp", "naive.cpp": "main.cpp", "gen.py": "gen.py"}
+)
+# Use the same analyzer result and template renderer as oj-prepare on analysis failure.
+analyzed = get_empty_analyzer_result(AnalyzerResources(None, None, None, None, None))
+for problem_id in ids:
+    problem = SimpleNamespace(
+        problem_id=problem_id,
+        contest_id=contest.contest_id,
+        get_service=contest.get_service,
+    )
+    directory = get_directory(problem=problem, contest=contest, config=config)
+    logging.info("prepare %s", directory)
+    with chdir(directory):
+        for filename, template in templates.items():
+            path = Path(filename)
+            if path.exists() or path.is_symlink():
+                continue
+            code = run(analyzed, template_file=template)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=path.parent) as temporary:
+                generated = Path(temporary) / path.name
+                generated.write_bytes(code)
+                if code.startswith(b"#!"):
+                    generated.chmod(generated.stat().st_mode | 0o100)
+                try:
+                    path.hardlink_to(generated)
+                except FileExistsError:
+                    pass  # Another ojp already wrote this file.
+PYTHON
