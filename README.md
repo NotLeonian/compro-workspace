@@ -83,6 +83,7 @@ cd ../..
 ./scripts/ojp https://atcoder.jp/contests/abc400 --lettered 3
 ```
 
+`--numbered 3` は `--numbered=3`、`--lettered 3` は `--lettered=3` とも書ける。
 それぞれのディレクトリ名は、`--numbered` の場合 `1`、`2`、`3`、... となり、`--lettered` の場合 `a`、`b`、`c`、...、`z` となる。
 `--numbered` の場合は 1 以上、`--lettered` の場合は 1 以上 26 以下の整数を指定する必要がある。
 `--numbered` と `--lettered` を同時に指定することはできない。
@@ -92,7 +93,7 @@ cd ../..
 
 AtCoder のコンテストについては、URL の代わりに `--atcoder` とコンテスト ID を指定できる。
 たとえば、`./scripts/ojp --atcoder abc400` は `./scripts/ojp https://atcoder.jp/contests/abc400` と同じように動作する。
-`--atcoder=abc400` とも書ける。
+`--atcoder abc400` は `--atcoder=abc400` とも書ける。
 コンテスト ID には英数字、ハイフン、アンダースコアを使える。先頭にハイフンは使えない。
 `--atcoder` オプションは `oj-prepare` 本来のオプションの間にも記述できる。
 たとえば、`./scripts/ojp --verbose --atcoder abc400 --config-file prepare.toml` と書ける。
