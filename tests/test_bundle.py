@@ -520,6 +520,7 @@ class BundleTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir()
         shutil.copy2(REPOSITORY / "scripts/install-workspace.py", scripts)
+        shutil.copy2(REPOSITORY / "scripts/ojp", scripts)
         for filename in (
             ".clang-format",
             ".clangd",
